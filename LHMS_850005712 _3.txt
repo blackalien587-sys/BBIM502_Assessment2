@@ -1,0 +1,382 @@
+"""
+File: Lhms_program.py
+Author: <Ariful>
+Description: Console-based Langham Hotel Management System
+Date: <20-10-2025>
+
+Features:
+ - Menu options 0..9 implementing add/delete/Show/assign/billing + file I/O + backup/clear.
+ - Error management showcasing use of:
+   Syntax Error, Value Error, Zero Division Error, Index Error, Name Error, Type Error,
+   Overflow Error, IO Error, Import Error, EOF Error, File Not Found Error
+ - Uses built-in modules and user-defined functions.
+ - Replace STUDENT_ID at runtime or enter when prompted.
+"""
+
+import os
+import time
+from datetime import datetime
+
+# handled with ImportError
+try:
+    import json  # standard lib; used if available
+except ImportError:
+    json = None  # we'll still work without it
+
+# -------------------------
+# Data structures
+# -------------------------
+Units = []  # list of Unit dictionaries: {'UnitCode': str, 'type': str, 'rate': float, 'features': str}
+RoomReservations = {}  # UnitCode -> allocation dict: {'name':..., 'checkin':..., 'overnight':int, 'guests':int}
+STUDENT_ID = None  # will be set at runtime
+DATA_FILE = None
+
+# -------------------------
+# Helper functions
+# -------------------------
+def safe_input(prompt):
+    """Wrapper for input() to handle EOFError and return None on EOF."""
+    try:
+        return input(prompt)
+    except EOFError:
+        print("\n[ERROR] EOF reached during input. Returning to menu.")
+        return None
+
+def set_student_id():
+    """Prompt user to supply their student ID to create filenames."""
+    global STUDENT_ID, DATA_FILE
+    sid = safe_input("Enter your Student ID (used for file names, e.g. 7647XXXX): ")
+    if sid is None or sid.strip() == "":
+        sid = "STUDENTID"
+    STUDENT_ID = sid.strip()
+    DATA_FILE = f"LANGHAM HOTEL MANAGEMENT SYSTEM_{STUDENT_ID}.txt"
+
+# -------------------------
+# Core functionality
+# -------------------------
+def add_Unit():
+    """ 1 - Add new Unit(s)"""
+    try:
+        count_str = safe_input("How many Units would you like to add? ")
+        if count_str is None: return
+        count = int(count_str)  # ValueError may arise
+        if count <= 0:
+            print("[INFO] No Units to add.")
+            return
+        for i in range(count):
+            print(f"\nAdding Unit {i+1} of {count}:")
+            UnitCode = safe_input("Unit-ID (e.g. R101): ")
+            if UnitCode is None: return
+            UnitCode = UnitCode.strip()
+            # Check duplication
+            if any(r['UnitCode'] == UnitCode for r in Units):
+                print(f"[WARN] Unit ID '{UnitCode}' already exists. Skipping.")
+                continue
+            rtype = safe_input("Type of Unit (Single/Double/Deluxe): ") or "Standard"
+            rate_str = safe_input("Nightly rate (numeric): ")
+            try:
+                rate = float(rate_str) if rate_str is not None else 0.0
+            except ValueError:
+                print("[ERROR] Invalid rate input. Setting rate to 0.0")
+                rate = 0.0
+            features = safe_input("Features/description: ") or ""
+            Units.append({'UnitCode': UnitCode, 'type': rtype, 'rate': rate, 'features': features})
+            print(f"[OK] Unit {UnitCode} added.")
+    except ValueError:
+        print("[ERROR] Please enter a valid integer for count.")
+    except Exception as e:
+        print(f"[EXCEPTION] Unexpected error in add_Unit: {e}")  
+def delete_Unit():
+    """Menu 2 - Delete Unit(s)"""
+    try:
+        UnitCode = safe_input("Enter Unit ID to delete: ")
+        if UnitCode is None: return
+        UnitCode = UnitCode.strip()
+        # IndexError could occur if we naively index; we'll filter instead
+        before = len(Units)
+        # Prevent deletion if assign
+        if UnitCode in RoomReservations:
+            print("[WARN] Unit is currently assign. Please Unassign before deleting.")
+            return
+        Units[:] = [r for r in Units if r['UnitCode'] != UnitCode]
+        after = len(Units)
+        if before == after:
+            print(f"[INFO] No Unit with ID '{UnitCode}' was found.")
+        else:
+            print(f"[OK] Unit '{UnitCode}' deleted.")
+    except Exception as e:
+        print(f"[EXCEPTION] Unexpected error in delete_Unit: {e}")
+
+def Show_Units():
+    """Menu 3 - Show Unit details"""
+    try:
+        if not Units:
+            print("[INFO] No Units have been added yet.")
+            return
+        print("\n--- Available Units ---")
+        for r in Units:
+            print(f"ID: {r['UnitCode']} | Type: {r['type']} | Rate: {r['rate']} | Features: {r['features']}")
+    except Exception as e:
+        print(f"[EXCEPTION] Unexpected error in Show_Units: {e}")
+
+def assign_Unit():
+    """Menu 4 - assign (book) a Unit to a customer"""
+    try:
+        Show_Units()
+        UnitCode = safe_input("Enter Unit ID to assign: ")
+        if UnitCode is None: return
+        UnitCode = UnitCode.strip()
+        # Check Unit exists
+        Unit = next((r for r in Units if r['UnitCode'] == UnitCode), None)
+        if Unit is None:
+            print("[ERROR] Unit ID not found.")
+            return
+        if UnitCode in RoomReservations:
+            print("[WARN] Unit already assign.")
+            return
+        name = safe_input("Customer Name: ")
+        if name is None: return
+        overnight_str = safe_input("Number of overnight: ")
+        if overnight_str is None: return
+        try:
+            overnight = int(overnight_str)
+            if overnight <= 0:
+                print("[WARN] Number of overnight must be positive.")
+                return
+        except ValueError:
+            print("[ERROR] Invalid number for overnight.")
+            return
+        guests_str = safe_input("Number of guests (for billing split): ")
+        if guests_str is None: return
+        try:
+            guests = int(guests_str)
+            if guests <= 0:
+                print("[WARN] Guests must be at least 1. Setting guests = 1")
+                guests = 1
+        except ValueError:
+            print("[ERROR] Invalid guests input. Setting guests = 1")
+            guests = 1
+
+        checkin = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        RoomReservations[UnitCode] = {'name': name.strip(), 'checkin': checkin, 'overnight': overnight, 'guests': guests, 'rate': Unit['rate']}
+        print(f"[OK] Unit {UnitCode} assign to {name}.")
+    except Exception as e:
+        print(f"[EXCEPTION] Unexpected error in assign_Unit: {e}")
+
+def Show_RoomReservations():
+    """Menu 5 - Show current Unit RoomReservations"""
+    try:
+        if not RoomReservations:
+            print("[INFO] No current RoomReservations.")
+            return
+        print("\n--- Current RoomReservations ---")
+        for rid, info in RoomReservations.items():
+            print(f"Unit: {rid} | Guest: {info['name']} | Check-in: {info['checkin']} | overnight: {info['overnight']} | Guests: {info['guests']} | Rate: {info.get('rate',0.0)}")
+    except Exception as e:
+        print(f"[EXCEPTION] Unexpected error in Show_RoomReservations: {e}")
+
+def billing_and_Unassign():
+    """Menu 6 - Generate bill and Unassign"""
+    try:
+        if not RoomReservations:
+            print("[INFO] No Unit RoomReservations to bill.")
+            return
+        UnitCode = safe_input("Enter Unit ID for billing/de-allocation: ")
+        if UnitCode is None: return
+        UnitCode = UnitCode.strip()
+        if UnitCode not in RoomReservations:
+            print("[ERROR] That Unit is not currently assign.")
+            return
+        info = RoomReservations[UnitCode]
+        overnight = info['overnight']
+        rate = info.get('rate', 0)
+        try:
+            # Basic billing
+            total = rate * overnight  # possible OverflowError in extreme theoretical cases
+        except OverflowError:
+            print("[ERROR] Billing calculation overflowed. Setting total to 0.")
+            total = 0
+        print("\n--- BILL ---")
+        print(f"Unit: {UnitCode}")
+        print(f"Guest: {info['name']}")
+        print(f"overnight: {overnight}")
+        print(f"Charge per night: {rate}")
+        print(f"Total (before split): {total}")
+
+        # Demonstrate ZeroDivisionError handling for splitting bill
+        split_choice = safe_input("Split bill among guests? (y/n): ")
+        if split_choice and split_choice.strip().lower() == 'y':
+            try:
+                per_guest = total / info['guests']  # ZeroDivisionError if guests == 0
+                print(f"Each guest pays: {per_guest:.2f}")
+            except ZeroDivisionError:
+                print("[ERROR] Cannot split bill by zero guests. Please check guest count.")
+            except TypeError:
+                print("[ERROR] Data type issue in computing split. Skipping split.")
+        confirm = safe_input("Confirm checkout and Unassign? (y/n): ")
+        if confirm and confirm.strip().lower() == 'y':
+            RoomReservations.pop(UnitCode, None)
+            print(f"[OK] Unit {UnitCode} is now released.")
+        else:
+            print("[INFO] Billing aborted; Unit remains assign.")
+    except Exception as e:
+        # This broad except ensures NameError/TypeError are also caught and reported
+        print(f"[EXCEPTION] Error during billing/de-allocation: {e}")
+
+# -------------------------
+# File IO operations (Menu 7,8,9)
+# -------------------------
+def save_RoomReservations_to_file():
+    """Menu 7 - Save allocation data to LANGHAM HOTEL MANAGEMENT SYSTEM_Studentid.txt"""
+    global DATA_FILE
+    if DATA_FILE is None:
+        set_student_id()
+    try:
+        # Use try/except for potential IOError/FileNotFoundError
+        with open(DATA_FILE, 'w', encoding='utf-8') as f:
+            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            f.write(f"Langham Hotel Management System - Saved: {now}\n")
+            for rid, info in RoomReservations.items():
+                line = f"{rid} | {info['name']} | {info['checkin']} | {info['overnight']} | {info['guests']} | {info.get('rate',0.0)}\n"
+                f.write(line)
+        print(f"[OK] RoomReservations saved to {DATA_FILE}.")
+    except FileNotFoundError:
+        print(f"[ERROR] File path not found: {DATA_FILE}")
+    except IOError as e:
+        print(f"[IOERROR] Failed to write file: {e}")
+    except Exception as e:
+        print(f"[EXCEPTION] Unexpected error during save: {e}")
+
+def Show_RoomReservations_from_file():
+    """Menu 8 - Read and Show file contents"""
+    global DATA_FILE
+    if DATA_FILE is None:
+        set_student_id()
+    try:
+        with open(DATA_FILE, 'r', encoding='utf-8') as f:
+            content = f.read()
+            if not content.strip():
+                print("[INFO] File is empty.")
+            else:
+                print("\n--- File Contents ---")
+                print(content)
+    except FileNotFoundError:
+        print(f"[ERROR] No saved RoomReservations file found ({DATA_FILE}).")
+    except IOError as e:
+        print(f"[IOERROR] Problem reading file: {e}")
+    except Exception as e:
+        print(f"[EXCEPTION] Unexpected error during file read: {e}")
+
+def backup_and_clear_file():
+    """Menu 9 - Append contents to backup file and clear the main file"""
+    global DATA_FILE
+    if DATA_FILE is None:
+        set_student_id()
+    try:
+        # Read original content; FileNotFound handled
+        with open(DATA_FILE, 'r', encoding='utf-8') as f:
+            content = f.read()
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_name = f"LANGHAM HOTEL MANAGEMENT SYSTEM_{STUDENT_ID}_Backup_{timestamp}.txt"
+        # Append to backup file
+        with open(backup_name, 'a', encoding='utf-8') as bf:
+            bf.write(content)
+            bf.write(f"\n-- Backup created at {datetime.now().isoformat()} --\n")
+        # Clear the original file
+        with open(DATA_FILE, 'w', encoding='utf-8') as f:
+            f.truncate(0)
+        print(f"[OK] Content backed up to {backup_name} and {DATA_FILE} cleared.")
+    except FileNotFoundError:
+        print(f"[ERROR] Cannot backup: source file {DATA_FILE} not found.")
+    except IOError as e:
+        print(f"[IOERROR] File operation failed: {e}")
+    except Exception as e:
+        print(f"[EXCEPTION] Unexpected error during backup/clear: {e}")
+
+# -------------------------
+# Utility / Developer options
+# -------------------------
+def show_debug_info():
+    """Extra helper (not required by assignment) to show memory state"""
+    print("\n--- DEBUG INFO ---")
+    print(f"Units ({len(Units)}): {[r['UnitCode'] for r in Units]}")
+    print(f"RoomReservations ({len(RoomReservations)}): {list(RoomReservations.keys())}")
+    print(f"Student ID: {STUDENT_ID}")
+    print(f"Data file: {DATA_FILE}")
+
+# -------------------------
+# Main menu loop
+# -------------------------
+def main_menu():
+    try:
+        if STUDENT_ID is None:
+            set_student_id()
+        while True:
+            try:
+                print("\n=== LANGHAM HOTEL MANAGEMENT SYSTEM ===")
+                print("1 - Add Unit")
+                print("2 - Delete Unit")
+                print("3 - Show Units Details")
+                print("4 - assign Units")
+                print("5 - Show Unit Allocation Details")
+                print("6 - Billing & De-Allocation")
+                print("7 - Save Unit Allocation to a File")
+                print("8 - Show Unit Allocation from the File")
+                print("9 - Backup and Clear Unit Allocation File")
+                print("0 - Exit Application")
+                choice = safe_input("Select an option: ")
+                if choice is None:
+                    # EOF or error in input; continue loop
+                    continue
+                choice = choice.strip()
+                # Intentional NameError/TypeError safeguards
+                if not isinstance(choice, str):
+                    raise TypeError("Menu choice must be a string")
+                if choice == '1':
+                    add_Unit()
+                elif choice == '2':
+                    delete_Unit()
+                elif choice == '3':
+                    Show_Units()
+                elif choice == '4':
+                    assign_Unit()
+                elif choice == '5':
+                    Show_RoomReservations()
+                elif choice == '6':
+                    billing_and_Unassign()
+                elif choice == '7':
+                    save_RoomReservations_to_file()
+                elif choice == '8':
+                    Show_RoomReservations_from_file()
+                elif choice == '9':
+                    backup_and_clear_file()
+                elif choice == '0':
+                    print("Exiting application. Goodbye.")
+                    break
+                elif choice.lower() == 'debug':
+                    # hidden helper
+                    show_debug_info()
+                else:
+                    print("[WARN] Invalid menu option selected.")
+            except ValueError as ve:
+                # Handles ValueError where appropriate
+                print(f"[VALUE_ERROR] {ve}")
+            except NameError as ne:
+                print(f"[NAME_ERROR] {ne}")
+            except TypeError as te:
+                print(f"[TYPE_ERROR] {te}")
+            except OverflowError as ofe:
+                print(f"[OVERFLOW_ERROR] {ofe}")
+            except Exception as e:
+                # Catch-all to report unexpected exceptions without crashing the program
+                print(f"[UNEXPECTED_ERROR] {e}")
+    except KeyboardInterrupt:
+        print("\n[INFO] KeyboardInterrupt detected. Exiting safely.")
+    except Exception as e:
+        print(f"[FATAL] Unhandled exception in main_menu: {e}")
+
+if __name__ == "__main__":
+    main_menu()
+
+
+
